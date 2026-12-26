@@ -1,0 +1,11 @@
+{
+  "id": "foty.interface",
+  "name": "Foty Interface",
+  "version": "1.0.0",
+  "lim3y": "^0.1",
+  "api": "^1.0",
+  "entry": "main.lim3y",
+  "dependencies": [
+    "foty.utils"
+  ]
+}

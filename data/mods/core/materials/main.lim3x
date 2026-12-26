@@ -1,0 +1,69 @@
+namespace "LIM4.Core.Materials"
+
+function materialGeneratorInit(self, entries) { self.entries = entries }
+function materialGeneratorRoll(self) { return Random.weighted(self.entries) }
+
+const MaterialGenerator = Class.define("LIM4.Materials.Generator", materialGeneratorInit, {
+    roll: materialGeneratorRoll
+})
+
+export material "almond_water" {
+    name: "Agua de almendras"
+    function generate(context) {
+        let table = Events.emit("loot:water-table", { weights: [[0, 55], [1, 30], [2, 15]], multiplier: 1, normalRoom: context.normalRoom })
+        let weights = table.weights
+        let multiplier = Math.max(1, table.multiplier)
+        let adjusted = []
+        for (let i = 0; i < Arrays.length(weights); i = i + 1) {
+            adjusted = Arrays.concat(adjusted, [[weights[i][0], weights[i][1] * Math.pow(multiplier, weights[i][0])]])
+        }
+        let generator = Class.create(MaterialGenerator, [adjusted])
+        return generator.roll()
+    }
+}
+
+
+export material "wood" {
+    name: "Madera"
+    function generate() {
+        let generator = Class.create(MaterialGenerator, [[0, 50.8], [1, 40], [2, 9], [3, 0.2]])
+        return generator.roll()
+    }
+}
+
+export material "damp_carpet" {
+    name: "Alfombra húmeda"
+    function generate() {
+        let generator = Class.create(MaterialGenerator, [[1, 40], [2, 48], [3, 12]])
+        return generator.roll()
+    }
+}
+
+export material "yellow_tapestry" {
+    name: "Tapiz amarillo"
+    function generate() {
+        let generator = Class.create(MaterialGenerator, [[0, 8], [1, 30], [2, 50], [3, 12]])
+        return generator.roll()
+    }
+}
+
+function generateMaterials(payload) {
+    let ids = Materials.getIds()
+    let found = []
+    for (let i = 0; i < Arrays.length(ids); i = i + 1) {
+        let allowMaterial = ids[i] != "yellow_tapestry" || payload.normalRoom == true
+        if (allowMaterial) {
+            let definition = Materials.get(ids[i])
+            if (definition != null && definition.generate != null) {
+                let amount = definition.generate.call([payload])
+                if (amount > 0) {
+                    Inventory.add(ids[i], amount)
+                    found = Arrays.concat(found, ["+" + Text.stringify(amount) + " " + definition.name])
+                }
+            }
+        }
+    }
+    payload.generated = found
+}
+
+Events.on("player:explored", generateMaterials)

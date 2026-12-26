@@ -1,0 +1,40 @@
+// Material definitions for LIM4
+// Probabilities use decimal weights from 0.0 to 1.0.
+
+namespace "LIM4.Materials"
+
+export material "almond_water" {
+    name: "Agua de almendras"
+
+    function generate() {
+        let roll = Random.next()
+
+        if (roll < 0.76) {
+            return 0
+        }
+
+        if (roll < 0.96) {
+            return 1
+        }
+
+        return 2
+    }
+}
+
+export material "damp_carpet" {
+    name: "Alfombra humeda"
+
+    function generate() {
+        let roll = Random.next()
+
+        if (roll < 0.40) {
+            return 1
+        }
+
+        if (roll < 0.88) {
+            return 2
+        }
+
+        return 3
+    }
+}

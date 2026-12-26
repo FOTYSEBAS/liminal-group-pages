@@ -1,0 +1,414 @@
+const DIRECTIONS = ["north", "south", "east", "west"]
+const ALL_DIRECTIONS = ["north", "south", "east", "west", "up", "down"]
+const REVERSE = { north: "south", south: "north", east: "west", west: "east", up: "down", down: "up" }
+const LABELS = { north: "norte", south: "sur", east: "este", west: "oeste" }
+const DEFAULT_CONFIG = {
+    specialChance: 0.03
+    officeChance: 0.5
+    staircaseBothChance: 0.30
+    roomWeights: [["Pasillo", 1], ["Habitación", 1], ["Intersección", 1], ["Habitación sin salida", 1]]
+}
+let config = Data.defaults(Mods.getConfig().world, DEFAULT_CONFIG)
+const ROOM_TYPES = ["Pasillo", "Habitación", "Intersección", "Habitación sin salida"]
+
+function worldRandomInit(self, seed) { self.stream = Generation.seeded(seed) }
+function worldRandomInteger(self, min, max) { return self.stream.integer(min, max) }
+function worldRandomChance(self, probability) { return self.stream.chance(probability) }
+function worldRandomPick(self, values) { return self.stream.pick(values) }
+function worldRandomWeighted(self, entries) { return self.stream.weighted(entries) }
+function roomRandomType(self, weights) { return Class.super(self, "weighted", weights) }
+function roomRandomDirection(self, directions) { return Class.super(self, "pick", directions) }
+function roomIdForIndex(room) { return room.id }
+
+const WorldRandomSource = Class.define("Foty.World.RandomSource", worldRandomInit, {
+    integer: worldRandomInteger
+    chance: worldRandomChance
+    pick: worldRandomPick
+    weighted: worldRandomWeighted
+})
+const RoomRandomSource = Class.extend(WorldRandomSource, "Foty.World.RoomRandomSource", null, {
+    roomType: roomRandomType
+    direction: roomRandomDirection
+})
+
+let state = Storage.migrate("lim4.world.v1", "world", null)
+
+function saveWorld() {
+    Storage.set("world", state)
+}
+
+function currentRoom() {
+    for (let i = 0; i < Arrays.length(state.rooms); i = i + 1) {
+        if (state.rooms[i].id == state.currentRoom) { return state.rooms[i] }
+    }
+    return null
+}
+
+function findRoom(roomId) {
+    let roomsById = Data.indexBy(state.rooms, roomIdForIndex)
+    return Dict.get(roomsById, roomId, null)
+}
+
+function createRoom(type, directions, specialType, x, y) {
+    let rng = Class.create(WorldRandomSource, Random.integer(0, 2147483647))
+    let exits = Dict.create()
+    for (let i = 0; i < Arrays.length(directions); i = i + 1) {
+        Dict.set(exits, directions[i], null)
+    }
+    let loot = []
+    let lootRemaining = 0
+    if (specialType == "office") {
+        lootRemaining = rng.integer(3, 5)
+    } else if (specialType == null) {
+        let materialIds = Materials.getIds()
+        let lootCount = rng.integer(1, 3)
+        if (Arrays.includes(materialIds, "almond_water") && rng.chance(0.65)) {
+            let waterAmount = rng.integer(1, 3)
+            for (let w = 0; w < waterAmount; w = w + 1) {
+                loot = Arrays.concat(loot, ["almond_water"])
+            }
+            lootCount = lootCount - 1
+        }
+        for (let i = 0; i < lootCount; i = i + 1) {
+            if (Arrays.length(materialIds) > 0) {
+                loot = Arrays.concat(loot, [rng.pick(materialIds)])
+            }
+        }
+    }
+    let roomNumber = rng.integer(1000, 999999999)
+    let roomId = Text.stringify(roomNumber)
+    return { id: roomId, name: type, type: type, specialType: specialType, lootRemaining: lootRemaining, exits: exits, loot: loot, x: x, y: y }
+}
+
+function createInitialWorld() {
+    state = { currentRoom: "room-start", rooms: [], history: [], turns: 0, roomsEntered: 0 }
+    let start = createRoom("Pasillo", ["north", "south"], null, 0, 0)
+    start.id = "room-start"
+    start.loot = ["almond_water", "almond_water"]
+    state.rooms = [start]
+    saveWorld()
+}
+
+function createConnectedRoom(reverseDirection, x, y) {
+    let rng = Class.create(RoomRandomSource, Random.integer(0, 2147483647))
+    let baseType = rng.roomType(config.roomWeights)
+    let specialType = null
+    let type = baseType
+    if (rng.chance(config.specialChance)) {
+        if (rng.chance(config.officeChance)) { specialType = "office" } else { specialType = "staircase" }
+        if (specialType == "office") { type = "Área de oficina" }
+        if (specialType == "staircase") { type = "Escalera" }
+    }
+
+    let exits = []
+    let exitCount = 2
+    if (baseType == "Habitación") { exitCount = rng.integer(3, 4) }
+    if (baseType == "Intersección") { exitCount = 3 }
+    if (baseType == "Habitación sin salida") { exitCount = 1 }
+    if (baseType == "Pasillo") { exitCount = 2 }
+
+    if (specialType == "staircase") {
+        exitCount = rng.integer(2, 3)
+        if (Arrays.includes(DIRECTIONS, reverseDirection)) {
+            exits = [reverseDirection]
+        }
+        let attempts = 0
+        while (Arrays.length(exits) < exitCount && attempts < 30) {
+            let candidate = rng.pick(DIRECTIONS)
+            if (!Arrays.includes(exits, candidate)) { exits = Arrays.concat(exits, [candidate]) }
+            attempts = attempts + 1
+        }
+        let vertical = []
+        if (rng.chance(config.staircaseBothChance)) {
+            vertical = ["up", "down"]
+        } else {
+            vertical = [rng.pick(["up", "down"])]
+        }
+        if (reverseDirection == "up" || reverseDirection == "down") {
+            if (!Arrays.includes(vertical, reverseDirection)) { vertical = [reverseDirection] }
+        }
+        exits = Arrays.concat(exits, vertical)
+    } else {
+        exits = [reverseDirection]
+        let attempts = 0
+        while (Arrays.length(exits) < exitCount && attempts < 30) {
+            let candidate = rng.pick(DIRECTIONS)
+            if (!Arrays.includes(exits, candidate)) { exits = Arrays.concat(exits, [candidate]) }
+            attempts = attempts + 1
+        }
+    }
+    return createRoom(type, exits, specialType, x, y)
+}
+
+function look(args) {
+    let room = currentRoom()
+    if (room == null) { return "No se pudo encontrar la habitación actual." }
+    let exits = ""
+    for (let i = 0; i < ALL_DIRECTIONS.length; i = i + 1) {
+        if (Dict.has(room.exits, ALL_DIRECTIONS[i])) {
+            if (exits != "") { exits = exits + ", " }
+            exits = exits + ALL_DIRECTIONS[i]
+        }
+    }
+    let result = room.name + "\nSalidas: " + exits
+    if (Arrays.length(room.loot) == 0) { result = result + "\nNo hay nada en esta sala." }
+    return result
+}
+
+function move(args) {
+    let direction = ""
+    if (Arrays.length(args) > 0) { direction = args[0] }
+    if (!Dict.has(REVERSE, direction)) { return "Dirección no válida. Usa: north, south, east, west, up o down." }
+    let room = currentRoom()
+    if (room == null) { return "No se pudo encontrar la habitación actual." }
+    if (!Dict.has(room.exits, direction)) { return "No hay una salida en esa dirección." }
+    let destination = Dict.get(room.exits, direction)
+    if (destination == null) {
+        let dx = direction == "east" ? 1 : direction == "west" ? -1 : 0
+        let dy = direction == "south" ? 1 : direction == "north" ? -1 : 0
+        let next = createConnectedRoom(REVERSE[direction], room.x + dx, room.y + dy)
+        let previous = Dict.get(room.exits, REVERSE[direction], null)
+        let candidates = []
+        for (let i = 0; i < Arrays.length(state.rooms); i = i + 1) {
+            let candidateId = state.rooms[i].id
+            if (candidateId != room.id && candidateId != previous) {
+                candidates = Arrays.concat(candidates, [candidateId])
+            }
+        }
+        let connectionData = Dict.create()
+        Dict.set(connectionData, "origin", room.id)
+        Dict.set(connectionData, "direction", direction)
+        Dict.set(connectionData, "destination", next.id)
+        Dict.set(connectionData, "candidates", candidates)
+        Dict.set(connectionData, "roomCount", state.roomsEntered + 1)
+        Dict.set(connectionData, "distorted", false)
+        let connection = Events.emit("world:connecting", connectionData)
+        if (connection.destination == next.id) {
+            state.rooms = Arrays.concat(state.rooms, [next])
+            Dict.set(next.exits, REVERSE[direction], room.id)
+            destination = next.id
+        } else {
+            let target = findRoom(connection.destination)
+            if (target == null) {
+                state.rooms = Arrays.concat(state.rooms, [next])
+                Dict.set(next.exits, REVERSE[direction], room.id)
+                destination = next.id
+            } else {
+                destination = target.id
+                if (Dict.has(target.exits, REVERSE[direction])) {
+                    let oldTargetId = Dict.get(target.exits, REVERSE[direction])
+                    if (oldTargetId != null && oldTargetId != room.id) {
+                        let oldTarget = findRoom(oldTargetId)
+                        if (oldTarget != null && Dict.has(oldTarget.exits, direction) && Dict.get(oldTarget.exits, direction) == target.id) {
+                            Dict.remove(oldTarget.exits, direction)
+                        }
+                    }
+                }
+                Dict.set(target.exits, REVERSE[direction], room.id)
+                let revisitData = Dict.create()
+                Dict.set(revisitData, "room", target)
+                Dict.set(revisitData, "sourceRoom", room.id)
+                Dict.set(revisitData, "direction", direction)
+                Events.emit("world:room-revisited", revisitData)
+            }
+        }
+        Dict.set(room.exits, direction, destination)
+    }
+    state.currentRoom = destination
+    state.history = Arrays.concat(state.history, [destination])
+    state.roomsEntered = state.roomsEntered + 1
+    saveWorld()
+    Events.emit("player:moved", { direction: direction, room: destination })
+    Events.emit("world:room-entered", { room: destination })
+    return "Te has movido hacia " + direction + ".\n" + look([])
+}
+
+function explore(args) {
+    let room = currentRoom()
+    if (room == null) { return "No se pudo encontrar la habitación actual." }
+    if (room.specialType == "staircase") { return "No hay nada en esta sala." }
+    if (room.specialType == "office") {
+        if (room.lootRemaining <= 0) { return "No hay nada en esta sala." }
+        room.lootRemaining = room.lootRemaining - 1
+        saveWorld()
+        let officeResult = Events.emit("player:explored", { room: room.id, found: [], generated: [], normalRoom: false })
+        if (Arrays.length(officeResult.generated) == 0) { return "No hay nada en esta sala." }
+        return "Has encontrado:\n" + Arrays.join(officeResult.generated, "\n")
+    }
+    let found = []
+    for (let i = 0; i < Arrays.length(room.loot); i = i + 1) {
+        let id = room.loot[i]
+        Inventory.add(id, 1)
+        let definition = Materials.get(id)
+        let itemName = id
+        if (definition != null && definition.name != null) { itemName = definition.name }
+        found = Arrays.concat(found, ["+1 " + itemName])
+    }
+    room.loot = []
+    saveWorld()
+    let result = Events.emit("player:explored", { room: room.id, found: found, generated: [], normalRoom: true })
+    let allFound = Arrays.concat(found, result.generated)
+    if (Arrays.length(allFound) == 0) { return "No hay nada en esta sala." }
+    return "Has encontrado:\n" + Arrays.join(allFound, "\n")
+}
+
+function directions(args) {
+    return "Direcciones:\nnorth = norte\nsouth = sur\neast = este\nwest = oeste\nup = arriba\ndown = abajo"
+}
+
+function inventory(args) {
+    let items = Inventory.getAll()
+    if (Arrays.length(items) == 0) { return "Inventario vacío" }
+    Events.emit("terminal:inventory", { items: items })
+    return null
+}
+
+function showLevel(args) {
+    return "Nivel actual: " + Text.stringify(Game.getLevel())
+}
+
+if (state == null || state.rooms == null || Arrays.length(state.rooms) == 0) {
+    createInitialWorld()
+} else {
+    for (let i = 0; i < Arrays.length(state.rooms); i = i + 1) {
+        let room = state.rooms[i]
+        for (let j = 0; j < Arrays.length(room.loot); j = j + 1) {
+            if (room.loot[j] == "agua_de_almendras") { room.loot[j] = "almond_water" }
+            if (room.loot[j] == "alfombra_humeda") { room.loot[j] = "damp_carpet" }
+            if (room.loot[j] == "tapiz_amarillo") { room.loot[j] = "yellow_tapestry" }
+        }
+    }
+}
+
+for (let i = 0; i < Arrays.length(state.rooms); i = i + 1) {
+    let room = state.rooms[i]
+    if (room.x == null) { room.x = i; room.y = 0 }
+    if (room.type != null) { room.name = room.type }
+}
+if (state.history == null) { state.history = [state.currentRoom] }
+if (state.turns == null) { state.turns = 0 }
+if (state.roomsEntered == null) { state.roomsEntered = Arrays.length(state.history) - 1 }
+
+saveWorld()
+
+Commands.register("look", look, "Muestra la habitación y sus salidas")
+Commands.register("move", move, "Avanza en una dirección")
+Commands.register("directions", directions, "Traduce las direcciones")
+Commands.register("explore", explore, "Explora la habitación")
+Commands.register("inventory", inventory, "Muestra el inventario")
+Commands.register("level", showLevel, "Muestra el nivel actual")
+
+
+const DISTORTION_DIRECTIONS = ["north", "south", "east", "west"]
+const DISTORTION_REVERSE = { north: "south", south: "north", east: "west", west: "east" }
+const DISTORTION_DELTA = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] }
+const DISTORTION_CONFIG = Data.defaults(Mods.getConfig().distortion, { turnInterval: 2, areaRadius: 2, revisitInterval: 10, revisitChance: 0.12, revisitWindow: 20 })
+let distortionEvents = Storage.get("distortionEvents", 0)
+
+function roomAt(x, y) {
+    for (let i = 0; i < Arrays.length(state.rooms); i = i + 1) {
+        if (state.rooms[i].x == x && state.rooms[i].y == y) { return state.rooms[i] }
+    }
+    return null
+}
+
+function removeConnection(room, direction) {
+    if (!Dict.has(room.exits, direction)) { return false }
+    let targetId = Dict.get(room.exits, direction)
+    Dict.remove(room.exits, direction)
+    if (targetId != null) {
+        let target = findRoom(targetId)
+        if (target != null && Dict.has(target.exits, DISTORTION_REVERSE[direction])) {
+            if (Dict.get(target.exits, DISTORTION_REVERSE[direction]) == room.id) {
+                Dict.remove(target.exits, DISTORTION_REVERSE[direction])
+            }
+        }
+    }
+    return true
+}
+
+function addConnection(room, direction) {
+    let delta = DISTORTION_DELTA[direction]
+    let neighbor = roomAt(room.x + delta[0], room.y + delta[1])
+    if (neighbor == null) {
+        Dict.set(room.exits, direction, null)
+        return true
+    }
+    let reverse = DISTORTION_REVERSE[direction]
+    if (Dict.has(neighbor.exits, reverse) && Dict.get(neighbor.exits, reverse) != room.id) {
+        removeConnection(neighbor, reverse)
+    }
+    Dict.set(room.exits, direction, neighbor.id)
+    Dict.set(neighbor.exits, reverse, room.id)
+    return true
+}
+
+function distortNearbyRooms() {
+    let playerRoom = currentRoom()
+    if (playerRoom == null) { return }
+    let candidates = []
+    for (let i = 0; i < Arrays.length(state.rooms); i = i + 1) {
+        let room = state.rooms[i]
+        if (Math.abs(room.x - playerRoom.x) <= DISTORTION_CONFIG.areaRadius && Math.abs(room.y - playerRoom.y) <= DISTORTION_CONFIG.areaRadius) {
+            if (room.id != playerRoom.id) { candidates = Arrays.concat(candidates, [room]) }
+        }
+    }
+    if (Arrays.length(candidates) == 0) { candidates = [playerRoom] }
+    let selected = Random.pick(candidates)
+    let directions = Random.shuffle(DISTORTION_DIRECTIONS)
+    let changed = false
+    for (let i = 0; i < Arrays.length(directions); i = i + 1) {
+        let direction = directions[i]
+        if (Dict.has(selected.exits, direction)) {
+            let targetId = Dict.get(selected.exits, direction)
+            if (targetId == null || targetId != playerRoom.id) {
+                if (removeConnection(selected, direction)) { changed = true; break }
+            }
+        } else {
+            if (addConnection(selected, direction)) { changed = true; break }
+        }
+    }
+    if (changed) {
+        distortionEvents = distortionEvents + 1
+        Storage.set("distortionEvents", distortionEvents)
+        saveWorld()
+        Events.emit("world:distorted", { room: selected.id, count: distortionEvents })
+    }
+}
+
+function tryRevisit(payload) {
+    if (payload.roomCount % DISTORTION_CONFIG.revisitInterval != 0) { return }
+    if (!Random.bool(DISTORTION_CONFIG.revisitChance)) { return }
+    let start = Math.max(0, Arrays.length(state.history) - DISTORTION_CONFIG.revisitWindow)
+    let candidates = []
+    for (let i = start; i < Arrays.length(state.history); i = i + 1) {
+        let id = state.history[i]
+        if (id != payload.origin && id != state.currentRoom && findRoom(id) != null && !Arrays.includes(candidates, id)) {
+            candidates = Arrays.concat(candidates, [id])
+        }
+    }
+    if (Arrays.length(candidates) == 0) { return }
+    payload.destination = Random.pick(candidates)
+    payload.distorted = true
+}
+
+function countWorldTurn(payload) {
+    if (payload.name == "move" || payload.name == "mods" || payload.name == "help" || payload.name == "health" || payload.name == "energy" || payload.name == "level" || payload.name == "directions" || payload.name == "research" || payload.name == "tree") { return }
+    state.turns = state.turns + 1
+    if (state.turns % DISTORTION_CONFIG.turnInterval == 0) { distortNearbyRooms() }
+    saveWorld()
+}
+
+function countMoveTurn(payload) {
+    state.turns = state.turns + 1
+    if (state.turns % DISTORTION_CONFIG.turnInterval == 0) { distortNearbyRooms() }
+    saveWorld()
+}
+
+Events.on("command:executing", countWorldTurn)
+Events.on("player:moved", countMoveTurn)
+Events.on("world:connecting", tryRevisit)
+
+let worldConfig = Mods.getConfig()
+worldConfig.distortion = DISTORTION_CONFIG
+Mods.setConfig(worldConfig)

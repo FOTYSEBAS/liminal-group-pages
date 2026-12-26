@@ -1,0 +1,52 @@
+namespace "Foty.Developer"
+
+let enabled = false
+
+function setEnabled(value) {
+    enabled = value
+    Events.emit("developer:state", { enabled: enabled })
+}
+
+function activate(args) {
+    if (Arrays.length(args) > 0 && args[0] == "exit") {
+        setEnabled(false)
+        return "Saliste del modo desarrollador"
+    }
+    setEnabled(true)
+    return "Modo desarrollador activado"
+}
+
+function activateFromPanel(payload) {
+    if (!enabled) {
+        setEnabled(true)
+        Events.emit("terminal:output", { text: "Modo desarrollador activado" })
+    }
+}
+
+function grant(id, amount) {
+    if (!enabled) { return "Activa el modo desarrollador con cheat." }
+    if (id == "" || amount < 1 || amount > 1000 || amount != Math.floor(amount)) {
+        return "Solicitud de recursos no válida."
+    }
+    let materialInfo = Materials.get(id)
+    if (materialInfo == null) { return "No se encontró el material: " + id }
+    Inventory.add(id, amount)
+    Events.emit("terminal:output", { text: "Añadido", value: materialInfo.name + " x" + Text.stringify(amount) })
+    return null
+}
+
+function grantFromPanel(payload) {
+    grant(payload.id, payload.amount)
+}
+
+function giveCommand(args) {
+    if (!enabled) { return "Activa el modo desarrollador con cheat." }
+    if (Arrays.length(args) != 2) { return "Uso: give <material> <cantidad>" }
+    let amount = Number(args[1])
+    return grant(args[0], amount)
+}
+
+Events.on("developer:toggle", activateFromPanel)
+Events.on("developer:give", grantFromPanel)
+Commands.register("cheat", activate, "Activa o cierra el modo desarrollador")
+Commands.register("give", giveCommand, "Añade materiales desde el modo desarrollador")

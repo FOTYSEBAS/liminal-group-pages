@@ -1,0 +1,12 @@
+{
+  "id": "foty.developer",
+  "name": "Foty Developer Tools",
+  "version": "1.0.0",
+  "lim3x": "^0.1",
+  "api": "^1.0",
+  "entry": "main.lim3x",
+  "dependencies": [
+    "lim4.core.materials",
+    "foty.interface"
+  ]
+}

@@ -1,0 +1,109 @@
+namespace "Foty.Interface"
+
+style "numbers-highlighted" {
+    color: "#f2c94c"
+}
+
+style "inventory-separator-enabled" {
+    borderTop: "1px solid #555",
+    paddingTop: "8px",
+    marginTop: "8px",
+}
+
+style "developer-dock" {
+    position: "fixed",
+    top: "12px",
+    right: "12px",
+    zIndex: "1000",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    gap: "8px",
+}
+
+style "developer-panel-hidden" {
+    display: "none",
+}
+
+style "developer-panel-open" {
+    display: "flex",
+    width: "min(320px, calc(100vw - 24px))",
+    maxHeight: "calc(100vh - 76px)",
+    overflowY: "auto",
+    background: "#101010",
+    border: "1px solid #444",
+    borderRadius: "8px",
+    boxShadow: "0 12px 40px #000b",
+}
+
+fn onVisualAid(payload: Object) {
+    if payload.enabled {
+        CssInterface.addClass("numbers-highlighted")
+        let notice = UI.panel(
+            UI.row(
+                UI.badge("ACTIVADA", "success"),
+                UI.text("Ayuda visual")
+            )
+        )
+        UI.emit(notice)
+    }
+}
+
+fn onBetterSeparator(payload: Object) {
+    if payload.enabled {
+        CssInterface.addClass("inventory-separator-enabled")
+        let notice = UI.panel(
+            UI.row(
+                UI.badge("ACTIVADO", "success"),
+                UI.text("Mejor separador de inventario")
+            )
+        )
+        UI.emit(notice)
+    }
+}
+
+fn toggleDeveloperPanel(payload: Object) {
+    if CssInterface.hasClass("developer-panel-open", "#developer-panel") {
+        CssInterface.removeClass("developer-panel-open", "#developer-panel")
+        CssInterface.addClass("developer-panel-hidden", "#developer-panel")
+    } else {
+        CssInterface.removeClass("developer-panel-hidden", "#developer-panel")
+        CssInterface.addClass("developer-panel-open", "#developer-panel")
+    }
+}
+
+Events.on("visual-aid:enabled", onVisualAid)
+Events.on("inventory:separator-enabled", onBetterSeparator)
+Events.on("developer:toggle", toggleDeveloperPanel)
+
+let developerPanel = UI.panelWithId(
+    "developer-panel",
+    UI.row(
+        UI.heading("Modo desarrollador", 2),
+        UI.badge("LIM3x", "success")
+    ),
+    UI.text("Herramientas de prueba de partida"),
+    UI.text("RECURSOS"),
+    UI.row(
+        UI.button("+1 Agua", "developer:give", { id: "almond_water", amount: 1 }),
+        UI.button("+10 Agua", "developer:give", { id: "almond_water", amount: 10 })
+    ),
+    UI.row(
+        UI.button("+1 Madera", "developer:give", { id: "wood", amount: 1 }),
+        UI.button("+10 Madera", "developer:give", { id: "wood", amount: 10 })
+    ),
+    UI.row(
+        UI.button("+1 Alfombra", "developer:give", { id: "damp_carpet", amount: 1 }),
+        UI.button("+1 Tapiz", "developer:give", { id: "yellow_tapestry", amount: 1 })
+    ),
+    UI.text("COMANDOS"),
+    UI.text("cheat exit — cerrar el modo desarrollador"),
+    UI.text("give <item> <cantidad> — añadir recursos")
+)
+
+CssInterface.addClass("developer-dock", "#developer-dock")
+UI.dock(
+    UI.button("</>", "developer:toggle"),
+    developerPanel
+)
+CssInterface.addClass("developer-panel-hidden", "#developer-panel")

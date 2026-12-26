@@ -1,0 +1,518 @@
+namespace "Foty.Utils"
+
+function survivalMeterInit(self, key, maximum, initial) {
+    self.key = key
+    self.maximum = maximum
+    self.value = Math.clamp(initial, 0, maximum)
+}
+function survivalMeterChange(self, amount) {
+    self.value = Math.clamp(self.value + amount, 0, self.maximum)
+    Storage.set(self.key, self.value)
+    return self.value
+}
+function survivalMeterGet(self) { return self.value }
+function thirstMeterConsume(self, amount) {
+    let adjusted = Events.emit("thirst:modify", { amount: amount })
+    let cost = Math.max(0, adjusted.amount)
+    Class.super(self, "change", -cost)
+    return cost
+}
+function energyMeterSpend(self, amount) {
+    if (self.value < amount) { return false }
+    Class.super(self, "change", -amount)
+    return true
+}
+function healthMeterDamage(self, amount) { return Class.super(self, "change", -Math.max(0, amount)) }
+function healthMeterRecover(self, amount) { return Class.super(self, "change", Math.max(0, amount)) }
+
+const SurvivalMeter = Class.define("Foty.Utils.SurvivalMeter", survivalMeterInit, {
+    change: survivalMeterChange
+    get: survivalMeterGet
+})
+const ThirstMeter = Class.extend(SurvivalMeter, "Foty.Utils.ThirstMeter", null, {
+    consume: thirstMeterConsume
+})
+const EnergyMeter = Class.extend(SurvivalMeter, "Foty.Utils.EnergyMeter", null, {
+    spend: energyMeterSpend
+})
+const HealthMeter = Class.extend(SurvivalMeter, "Foty.Utils.HealthMeter", null, {
+    damage: healthMeterDamage
+    recover: healthMeterRecover
+})
+
+const THIRST_DEFAULT_CONFIG = {
+    max: 100
+    start: 100
+    turnInterval: 15
+    lookCost: 3
+    exploreCost: 1
+    inventoryCost: 1
+    inventoryHeavyThreshold: 50
+    inventoryHeavyCost: 2
+    moveMin: 2
+    moveMax: 3
+    drinkRestore: 50
+}
+let thirstConfig = Data.defaults(Mods.getConfig().thirst, THIRST_DEFAULT_CONFIG)
+Storage.migrate("lim4.mod.foty.thirst.thirst", "thirst", thirstConfig.start)
+Storage.migrate("lim4.mod.foty.thirst.thirstTurns", "thirstTurns", 0)
+Storage.migrate("lim4.mod.foty.thirst.thirstEscalation", "thirstEscalation", 0)
+let thirst = Storage.get("thirst", thirstConfig.start)
+let turns = Storage.get("thirstTurns", 0)
+let escalation = Storage.get("thirstEscalation", 0)
+if (!Math.isFinite(thirst)) { thirst = thirstConfig.start }
+if (!Math.isFinite(turns) || turns < 0) { turns = 0 }
+if (!Math.isFinite(escalation) || escalation < 0) { escalation = 0 }
+thirst = Math.clamp(thirst, 0, thirstConfig.max)
+let thirstMeter = Class.create(ThirstMeter, "thirst", thirstConfig.max, thirst)
+
+function saveThirst() {
+    Storage.set("thirst", thirst)
+    Storage.set("thirstTurns", turns)
+    Storage.set("thirstEscalation", escalation)
+}
+
+function countTurn() {
+    turns = turns + 1
+    if (turns >= thirstConfig.turnInterval && turns % thirstConfig.turnInterval == 0) {
+        escalation = escalation + 1
+        Events.emit("terminal:output", { text: "Supervivencia", value: "Intenta salir del nivel 0 antes, te está afectando físicamente, +" + Text.stringify(escalation) + " de sed al caminar y mirar." })
+    }
+    saveThirst()
+}
+
+function showThirst() {
+    Events.emit("terminal:output", { text: "Sed", value: thirst })
+}
+
+function subtract(amount) {
+    thirstMeter.consume(amount)
+    thirst = thirstMeter.get()
+    saveThirst()
+    showThirst()
+}
+
+function thirstOnAction(action) {
+    if (action.name == "mods" || action.name == "help" || action.name == "health" || action.name == "energy" || action.name == "level" || action.name == "directions" || action.name == "move" || action.name == "cheat" || action.name == "give") {
+        return
+    }
+    countTurn()
+    if (action.name == "look") {
+        subtract(thirstConfig.lookCost + escalation)
+        return
+    }
+    if (action.name == "explore") {
+        subtract(thirstConfig.exploreCost)
+        return
+    }
+    if (action.name == "inventory") {
+        if (Inventory.count() > thirstConfig.inventoryHeavyThreshold) {
+            subtract(thirstConfig.inventoryHeavyCost)
+        } else {
+            subtract(thirstConfig.inventoryCost)
+        }
+        return
+    }
+}
+
+function onExternalConsume(payload) {
+    subtract(payload.amount)
+}
+
+function onMove(payload) {
+    countTurn()
+    subtract(Math.randomInt(thirstConfig.moveMin, thirstConfig.moveMax) + escalation)
+}
+
+function drink(args) {
+    if (!Inventory.canRemove("almond_water", 1)) {
+        return "No tienes agua de almendras."
+    }
+    if (!Inventory.remove("almond_water", 1)) {
+        return "No se pudo consumir el agua de almendras."
+    }
+    thirstMeter.change(thirstConfig.drinkRestore)
+    thirst = thirstMeter.get()
+    saveThirst()
+    showThirst()
+    return "Bebiste 1 agua de almendras. Sed restaurada en " + Text.stringify(thirstConfig.drinkRestore) + " puntos."
+}
+
+Events.on("command:executing", thirstOnAction)
+Events.on("player:moved", onMove)
+Events.on("thirst:consume", onExternalConsume)
+Commands.register("drink", drink, "Bebe agua de almendras")
+Commands.register("consume", drink, "Consume agua de almendras")
+
+
+const ENERGY_DEFAULT_CONFIG = { max: 30, start: 30, actionRecovery: 3, moveRecovery: 1 }
+let energyConfig = Data.defaults(Mods.getConfig().energy, ENERGY_DEFAULT_CONFIG)
+Storage.migrate("lim4.mod.foty.energy.energy", "energy", energyConfig.start)
+let energy = Storage.get("energy", energyConfig.start)
+if (!Math.isFinite(energy)) { energy = energyConfig.start }
+energy = Math.clamp(energy, 0, energyConfig.max)
+let energyMeter = Class.create(EnergyMeter, "energy", energyConfig.max, energy)
+
+function saveEnergy() {
+    Storage.set("energy", energy)
+}
+
+function showEnergy() {
+    Events.emit("terminal:output", { text: "Energía", value: Text.stringify(energy) + "/" + Text.stringify(energyConfig.max) })
+}
+
+function regenerate(amount) {
+    energyMeter.change(amount)
+    energy = energyMeter.get()
+    saveEnergy()
+    showEnergy()
+}
+
+function energyOnAction(payload) {
+    if (payload.name == "move" || payload.name == "mods" || payload.name == "help" || payload.name == "health" || payload.name == "energy" || payload.name == "level" || payload.name == "inventory" || payload.name == "directions" || payload.name == "research" || payload.name == "cheat" || payload.name == "give") { return }
+    let check = Events.emit("energy:recovery-check", { allowed: true, amount: energyConfig.actionRecovery })
+    if (check.allowed) { regenerate(check.amount) }
+}
+
+function energyOnMoved(payload) {
+    let check = Events.emit("energy:recovery-check", { allowed: true, amount: energyConfig.moveRecovery })
+    if (check.allowed) { regenerate(check.amount) }
+}
+
+function spend(payload) {
+    let adjusted = Events.emit("energy:modify", { amount: payload.amount, source: payload.source })
+    let cost = Math.max(0, adjusted.amount)
+    payload.cost = cost
+    payload.success = false
+    if (energy < cost) {
+        payload.current = energy
+        return
+    }
+    if (!energyMeter.spend(cost)) {
+        payload.current = energy
+        return
+    }
+    energy = energyMeter.get()
+    payload.success = true
+    payload.current = energy
+    saveEnergy()
+    showEnergy()
+}
+
+function show(args) {
+    return "Energía: " + Text.stringify(energy) + "/" + Text.stringify(energyConfig.max)
+}
+
+Events.on("command:executing", energyOnAction)
+Events.on("player:moved", energyOnMoved)
+Events.on("energy:spend", spend)
+Commands.register("energy", show, "Muestra tu energía")
+
+
+const HEALTH_DEFAULT_CONFIG = {
+    max: 100
+    start: 100
+    recoveryPerTurn: 3
+    headacheBaseChance: 0.05
+    headacheChancePerTurn: 0.005
+    headacheDamage: 12
+    headacheThirst: 3
+    energyRecoveryLockTurns: 2
+}
+let healthConfig = Data.defaults(Mods.getConfig().health, HEALTH_DEFAULT_CONFIG)
+Storage.migrate("lim4.mod.foty.health.health", "health", healthConfig.start)
+Storage.migrate("lim4.mod.foty.health.turnsInRoom", "turnsInRoom", 0)
+Storage.migrate("lim4.mod.foty.health.recoveryBlocked", "recoveryBlocked", 0)
+let health = Storage.get("health", healthConfig.start)
+let turnsInRoom = Storage.get("turnsInRoom", 0)
+let recoveryBlocked = Storage.get("recoveryBlocked", 0)
+if (!Math.isFinite(health)) { health = healthConfig.start }
+if (!Math.isFinite(turnsInRoom) || turnsInRoom < 0) { turnsInRoom = 0 }
+if (!Math.isFinite(recoveryBlocked) || recoveryBlocked < 0) { recoveryBlocked = 0 }
+health = Math.clamp(health, 0, healthConfig.max)
+let healthMeter = Class.create(HealthMeter, "health", healthConfig.max, health)
+
+function saveHealth() {
+    Storage.set("health", health)
+    Storage.set("turnsInRoom", turnsInRoom)
+    Storage.set("recoveryBlocked", recoveryBlocked)
+}
+
+function showHealth(args) {
+    return "Salud: " + Text.stringify(health) + "/" + Text.stringify(healthConfig.max)
+}
+
+function recover(amount) {
+    healthMeter.recover(amount)
+    health = healthMeter.get()
+}
+
+function processTurn() {
+    if (recoveryBlocked > 0) {
+        recoveryBlocked = recoveryBlocked - 1
+    }
+    turnsInRoom = turnsInRoom + 1
+    recover(healthConfig.recoveryPerTurn)
+    let chance = Math.min(1, Math.max(0, healthConfig.headacheBaseChance - medicineLevel * medicine.reduction) + ((turnsInRoom - 1) * healthConfig.headacheChancePerTurn))
+    if (Random.bool(chance)) {
+        healthMeter.damage(healthConfig.headacheDamage)
+        health = healthMeter.get()
+        recoveryBlocked = healthConfig.energyRecoveryLockTurns
+        Events.emit("thirst:consume", { amount: healthConfig.headacheThirst })
+        Events.emit("terminal:output", { text: "Evento", value: "Dolor de cabeza. -" + Text.stringify(healthConfig.headacheDamage) + " salud, -" + Text.stringify(healthConfig.headacheThirst) + " sed. Recuperación de energía bloqueada durante " + Text.stringify(healthConfig.energyRecoveryLockTurns) + " turnos." })
+    }
+    saveHealth()
+}
+
+function onRecoveryCheck(payload) {
+    if (recoveryBlocked > 0) {
+        payload.allowed = false
+    }
+}
+
+function healthOnAction(payload) {
+    if (payload.name == "move" || payload.name == "mods" || payload.name == "help" || payload.name == "health" || payload.name == "energy" || payload.name == "level" || payload.name == "inventory" || payload.name == "directions" || payload.name == "research") { return }
+    processTurn()
+}
+
+function healthOnMoved(payload) {
+    turnsInRoom = 0
+    processTurn()
+}
+
+Events.on("command:executing", healthOnAction)
+Events.on("player:moved", healthOnMoved)
+Events.on("energy:recovery-check", onRecoveryCheck)
+Commands.register("health", showHealth, "Muestra tu salud")
+
+
+const RESEARCH_DEFAULT_CONFIG = {
+    firstResearch: { id: 1, name: "Ahorro de sed", water: 3, energy: 10, thirstReduction: 1 }
+    medicine: {
+        id: 2
+        name: "Medicina casera"
+        prerequisite: 1
+        reduction: 0.01
+        levels: [
+            { almond_water: 5 },
+            { almond_water: 8, yellow_tapestry: 5 },
+            { almond_water: 12, damp_carpet: 18, yellow_tapestry: 7 }
+        ]
+    }
+    visualAid: { id: 3, name: "Ayuda visual", prerequisite: 2, water: 2, yellowFabric: 10 }
+    betterSeparator: { id: 4, name: "Mejor separador", prerequisite: 3, medicineLevel: 1, water: 4, wood: 7 }
+    increasedLuck: { id: 5, name: "Aumenta la suerte", prerequisite: 2, medicineLevel: 2, water: 6, wood: 5, tapestry: 8 }
+    waterStorage: { id: 6, name: "Guardado de agua", prerequisites: [4, 5], levels: [10, 22, 20, 30, 34], wood: [0, 0, 14, 20, 25], tapestry: [0, 0, 0, 0, 12] }
+}
+let researchConfig = Data.defaults(Mods.getConfig().research, RESEARCH_DEFAULT_CONFIG)
+Storage.migrate("lim4.mod.foty.research.completed", "completed", [])
+let completed = Storage.get("completed", [])
+let medicineLevel = Storage.get("medicineLevel", 0)
+let medicine = researchConfig.medicine
+let visualAid = researchConfig.visualAid
+let first = researchConfig.firstResearch
+let betterSeparator = researchConfig.betterSeparator
+let increasedLuck = researchConfig.increasedLuck
+let waterStorage = researchConfig.waterStorage
+let waterStorageLevel = Storage.get("waterStorageLevel", 0)
+
+function hasResearch(id) {
+    return Arrays.includes(completed, id)
+}
+
+function modifyThirst(payload) {
+    if (hasResearch(first.id)) {
+        payload.amount = Math.max(0, payload.amount - first.thirstReduction)
+    }
+}
+
+function materialName(id) {
+    if (id == "almond_water") { return "Agua de almendras" }
+    if (id == "yellow_tapestry") { return "Tapiz amarillo" }
+    if (id == "damp_carpet") { return "Alfombra húmeda" }
+    return id
+}
+
+function tree(args) {
+    let lines = ["Árbol de investigaciones"]
+    if (!hasResearch(first.id)) {
+        lines = Arrays.concat(lines, ["#" + Text.stringify(first.id) + " " + first.name, "  Efecto: -" + Text.stringify(first.thirstReduction) + " sed en cada consumo", "  Coste: " + Text.stringify(first.water) + " Agua de almendras y " + Text.stringify(first.energy) + " energía"])
+    }
+    if (hasResearch(medicine.prerequisite) && medicineLevel < Arrays.length(medicine.levels)) {
+        lines = Arrays.concat(lines, ["#" + Text.stringify(medicine.id) + " " + medicine.name, "  Nivel: " + Text.stringify(medicineLevel) + "/" + Text.stringify(Arrays.length(medicine.levels)), "  Efecto: -1% de probabilidad inicial por nivel", "  Coste del siguiente nivel:"])
+        let costs = medicine.levels[medicineLevel]
+        let entries = Data.toEntries(costs)
+        let ids = []
+        for (let e = 0; e < Arrays.length(entries); e = e + 1) { ids = Arrays.concat(ids, [entries[e][0]]) }
+        for (let i = 0; i < Arrays.length(ids); i = i + 1) {
+            let id = ids[i]
+            lines = Arrays.concat(lines, ["    " + Text.stringify(costs[id]) + " " + materialName(id)])
+        }
+    }
+    if (hasResearch(visualAid.prerequisite) && !hasResearch(visualAid.id)) {
+        lines = Arrays.concat(lines, ["#" + Text.stringify(visualAid.id) + " " + visualAid.name, "  Nivel: 0/1", "  Efecto: todos los números del juego se muestran en amarillo", "  Coste: " + Text.stringify(visualAid.water) + " Agua de almendras, " + Text.stringify(visualAid.yellowFabric) + " Tapiz amarillo"])
+    }
+    if (hasResearch(betterSeparator.prerequisite) && medicineLevel >= betterSeparator.medicineLevel && !hasResearch(betterSeparator.id)) {
+        lines = Arrays.concat(lines, ["#4 Mejor separador", "  Requiere: #3 y nivel 1 de #2", "  Efecto: separador visual CSS en el inventario", "  Coste: 4 Agua de almendras, 7 Madera"])
+    }
+    if (medicineLevel >= increasedLuck.medicineLevel && !hasResearch(increasedLuck.id)) {
+        lines = Arrays.concat(lines, ["#5 Aumenta la suerte", "  Requiere: nivel 2 de #2", "  Efecto: Agua de almendras: 0=20%, 1=40%, 2=25%, 3=12%, 4=3%", "  Coste: 6 Agua de almendras, 5 Madera, 8 Tapiz amarillo"])
+    }
+    if (hasResearch(increasedLuck.id) && hasResearch(betterSeparator.id) && waterStorageLevel < 5) {
+        let next = waterStorageLevel
+        lines = Arrays.concat(lines, ["#6 Guardado de agua", "  Nivel: " + Text.stringify(waterStorageLevel) + "/5", "  Efecto: multiplica la suerte según el agua almacenada", "  Coste: " + Text.stringify(waterStorage.levels[next]) + " Agua de almendras"])
+        if (waterStorage.wood[next] > 0) { lines = Arrays.concat(lines, ["    " + Text.stringify(waterStorage.wood[next]) + " Madera"]) }
+        if (waterStorage.tapestry[next] > 0) { lines = Arrays.concat(lines, ["    " + Text.stringify(waterStorage.tapestry[next]) + " Tapiz amarillo"]) }
+    }
+    if (Arrays.length(lines) == 1) {
+        lines = Arrays.concat(lines, ["No hay investigaciones disponibles."])
+    }
+    return Arrays.join(lines, "\\n")
+}
+
+function completedResearch() {
+    let lines = ["Investigaciones completadas"]
+    if (hasResearch(first.id)) {
+        lines = Arrays.concat(lines, ["#" + Text.stringify(first.id) + " " + first.name])
+    }
+    if (hasResearch(medicine.id)) {
+        lines = Arrays.concat(lines, ["#" + Text.stringify(medicine.id) + " " + medicine.name + " — " + Text.stringify(medicineLevel) + "/" + Text.stringify(Arrays.length(medicine.levels))])
+    }
+    if (hasResearch(visualAid.id)) {
+        lines = Arrays.concat(lines, ["#" + Text.stringify(visualAid.id) + " " + visualAid.name + " — 1/1"])
+    }
+    if (hasResearch(betterSeparator.id)) { lines = Arrays.concat(lines, ["#4 Mejor separador"]) }
+    if (hasResearch(increasedLuck.id)) { lines = Arrays.concat(lines, ["#5 Aumenta la suerte"]) }
+    if (hasResearch(waterStorage.id)) { lines = Arrays.concat(lines, ["#6 Guardado de agua — " + Text.stringify(waterStorageLevel) + "/5"]) }
+    if (Arrays.length(lines) == 1) {
+        lines = Arrays.concat(lines, ["Ninguna investigación completada."])
+    }
+    return Arrays.join(lines, "\\n")
+}
+
+function research(args) {
+    if (Arrays.length(args) == 0 || args[0] == "tree") { return tree([]) }
+    if (args[0] == "completed") { return completedResearch() }
+    if (args[0] == Text.stringify(first.id)) {
+        if (hasResearch(first.id)) { return first.name + " ya fue investigado." }
+        if (!Inventory.canRemove("almond_water", first.water)) { return "Necesitas " + Text.stringify(first.water) + " Agua de almendras." }
+        let payment = Events.emit("energy:spend", { amount: first.energy, source: "research", success: false })
+        if (!payment.success) { return "Energía insuficiente. Necesitas " + Text.stringify(first.energy) + "." }
+        Inventory.remove("almond_water", first.water)
+        completed = Data.unique(Arrays.concat(completed, [first.id]))
+        Storage.set("completed", completed)
+        Events.emit("research:completed", { id: first.id, name: first.name })
+        return "Investigación completada: " + first.name + "."
+    }
+    if (args[0] == Text.stringify(visualAid.id)) {
+        if (!hasResearch(visualAid.prerequisite)) { return "Investigación no disponible." }
+        if (hasResearch(visualAid.id)) { return visualAid.name + " ya fue completada." }
+        if (!Inventory.canRemove("almond_water", visualAid.water)) { return "Necesitas " + Text.stringify(visualAid.water) + " Agua de almendras." }
+        if (!Inventory.canRemove("yellow_tapestry", visualAid.yellowFabric)) { return "Necesitas " + Text.stringify(visualAid.yellowFabric) + " Tapiz amarillo." }
+        Inventory.remove("almond_water", visualAid.water)
+        Inventory.remove("yellow_tapestry", visualAid.yellowFabric)
+        completed = Data.unique(Arrays.concat(completed, [visualAid.id]))
+        Storage.set("completed", completed)
+        Events.emit("research:completed", { id: visualAid.id, name: visualAid.name })
+        Events.emit("visual-aid:enabled", { enabled: true })
+        return "Investigación completada: " + visualAid.name + "."
+    }
+    if (args[0] == Text.stringify(medicine.id)) {
+        if (!hasResearch(medicine.prerequisite)) { return "Investigación no disponible." }
+        if (medicineLevel >= Arrays.length(medicine.levels)) { return medicine.name + " ya está completada." }
+        let costs = medicine.levels[medicineLevel]
+        let entries = Data.toEntries(costs)
+        let ids = []
+        for (let e = 0; e < Arrays.length(entries); e = e + 1) { ids = Arrays.concat(ids, [entries[e][0]]) }
+        for (let i = 0; i < Arrays.length(ids); i = i + 1) {
+            let id = ids[i]
+            if (!Inventory.canRemove(id, costs[id])) { return "Necesitas " + Text.stringify(costs[id]) + " " + materialName(id) + "." }
+        }
+        for (let i = 0; i < Arrays.length(ids); i = i + 1) {
+            let id = ids[i]
+            Inventory.remove(id, costs[id])
+        }
+        medicineLevel = medicineLevel + 1
+        Storage.set("medicineLevel", medicineLevel)
+        if (medicineLevel == Arrays.length(medicine.levels)) {
+            completed = Data.unique(Arrays.concat(completed, [medicine.id]))
+            Storage.set("completed", completed)
+            Events.emit("research:completed", { id: medicine.id, name: medicine.name })
+        }
+        return "Investigación: " + medicine.name + " — Nivel " + Text.stringify(medicineLevel) + "/" + Text.stringify(Arrays.length(medicine.levels)) + "."
+    }
+    if (args[0] == Text.stringify(betterSeparator.id)) {
+        if (!hasResearch(betterSeparator.prerequisite) || medicineLevel < betterSeparator.medicineLevel) { return "Investigación no disponible." }
+        if (hasResearch(betterSeparator.id)) { return betterSeparator.name + " ya fue completada." }
+        if (!Inventory.canRemove("almond_water", betterSeparator.water) || !Inventory.canRemove("wood", betterSeparator.wood)) { return "Necesitas 4 Agua de almendras y 7 Madera." }
+        Inventory.remove("almond_water", betterSeparator.water)
+        Inventory.remove("wood", betterSeparator.wood)
+        completed = Data.unique(Arrays.concat(completed, [betterSeparator.id]))
+        Storage.set("completed", completed)
+        Events.emit("research:completed", { id: betterSeparator.id, name: betterSeparator.name })
+        Events.emit("inventory:separator-enabled", { enabled: true })
+        return "Investigación completada: " + betterSeparator.name + "."
+    }
+    if (args[0] == Text.stringify(increasedLuck.id)) {
+        if (medicineLevel < increasedLuck.medicineLevel) { return "Investigación no disponible." }
+        if (hasResearch(increasedLuck.id)) { return increasedLuck.name + " ya fue completada." }
+        if (!Inventory.canRemove("almond_water", increasedLuck.water) || !Inventory.canRemove("wood", increasedLuck.wood) || !Inventory.canRemove("yellow_tapestry", increasedLuck.tapestry)) { return "Necesitas 6 Agua de almendras, 5 Madera y 8 Tapiz amarillo." }
+        Inventory.remove("almond_water", increasedLuck.water)
+        Inventory.remove("wood", increasedLuck.wood)
+        Inventory.remove("yellow_tapestry", increasedLuck.tapestry)
+        completed = Data.unique(Arrays.concat(completed, [increasedLuck.id]))
+        Storage.set("completed", completed)
+        Events.emit("research:completed", { id: increasedLuck.id, name: increasedLuck.name })
+        return "Investigación completada: " + increasedLuck.name + "."
+    }
+    if (args[0] == Text.stringify(waterStorage.id)) {
+        if (!hasResearch(increasedLuck.id) || !hasResearch(betterSeparator.id)) { return "Investigación no disponible." }
+        if (waterStorageLevel >= 5) { return waterStorage.name + " ya está al máximo (5/5)." }
+        let index = waterStorageLevel
+        if (!Inventory.canRemove("almond_water", waterStorage.levels[index]) || (waterStorage.wood[index] > 0 && !Inventory.canRemove("wood", waterStorage.wood[index])) || (waterStorage.tapestry[index] > 0 && !Inventory.canRemove("yellow_tapestry", waterStorage.tapestry[index]))) { return "No tienes los materiales necesarios para el nivel " + Text.stringify(index + 1) + "." }
+        Inventory.remove("almond_water", waterStorage.levels[index])
+        if (waterStorage.wood[index] > 0) { Inventory.remove("wood", waterStorage.wood[index]) }
+        if (waterStorage.tapestry[index] > 0) { Inventory.remove("yellow_tapestry", waterStorage.tapestry[index]) }
+        waterStorageLevel = waterStorageLevel + 1
+        Storage.set("waterStorageLevel", waterStorageLevel)
+        if (!hasResearch(waterStorage.id)) { completed = Data.unique(Arrays.concat(completed, [waterStorage.id])); Storage.set("completed", completed) }
+        Events.emit("loot:luck-updated", { "level": waterStorageLevel })
+        return "Investigación: Guardado de agua — Nivel " + Text.stringify(waterStorageLevel) + "/5."
+    }
+    return "Investigación no válida. Usa research tree o research completed."
+}
+
+
+function adjustLootLuck(payload) {
+    let items = Inventory.getAll()
+    let waterCount = 0
+    for (let i = 0; i < Arrays.length(items); i = i + 1) {
+        if (items[i].id == "almond_water") { waterCount = items[i].amount }
+    }
+    payload.multiplier = 1
+    if (hasResearch(waterStorage.id)) {
+        let base = Math.min(2, Math.pow(1.1, waterCount))
+        let levelBonus = Math.min(1, 0.05 * (waterStorageLevel + 1))
+        payload.multiplier = base + levelBonus
+    }
+    if (hasResearch(increasedLuck.id) && payload.normalRoom == true) {
+        payload.weights = [[0, 20], [1, 40], [2, 25], [3, 12], [4, 3]]
+    }
+}
+
+let utilsConfig = Mods.getConfig()
+utilsConfig.thirst = thirstConfig
+utilsConfig.energy = energyConfig
+utilsConfig.health = healthConfig
+utilsConfig.research = researchConfig
+Mods.setConfig(utilsConfig)
+
+function onModsReady(payload) {
+    if (hasResearch(betterSeparator.id)) { Events.emit("inventory:separator-enabled", { enabled: true }) }
+    if (hasResearch(visualAid.id)) { Events.emit("visual-aid:enabled", { enabled: true }) }
+}
+
+Events.on("thirst:modify", modifyThirst)
+Events.on("loot:water-table", adjustLootLuck)
+Events.on("mods:ready", onModsReady)
+Commands.register("research", research, "Consulta el árbol, investiga o usa research completed")

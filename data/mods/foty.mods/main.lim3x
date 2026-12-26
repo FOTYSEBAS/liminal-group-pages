@@ -1,0 +1,56 @@
+namespace "Foty.Mods"
+
+function modReportInit(self, loaded, failed) {
+    self.loaded = loaded
+    self.failed = failed
+}
+function modReportRender(self) {
+    let lines = ["Mods cargados: " + Text.stringify(Arrays.length(self.loaded)), "Mods fallidos: " + Text.stringify(Arrays.length(self.failed))]
+    for (let i = 0; i < Arrays.length(self.loaded); i = i + 1) {
+        let entry = self.loaded[i]
+        lines = Arrays.concat(lines, ["[OK] " + Text.stringify(entry.id) + " v" + Text.stringify(entry.version)])
+    }
+    for (let i = 0; i < Arrays.length(self.failed); i = i + 1) {
+        let entry = self.failed[i]
+        lines = Arrays.concat(lines, ["[ERROR] " + Text.stringify(entry.id) + ": " + Text.stringify(entry.error)])
+    }
+    return Arrays.join(lines, "\n")
+}
+const ModReport = Class.define("Foty.Mods.Report", modReportInit, {
+    render: modReportRender
+})
+
+let loadedMods = []
+let failedMods = []
+
+function receiveReport(payload) {
+    loadedMods = payload.loaded
+    failedMods = payload.failed
+}
+
+function listMods(args) {
+    if (Arrays.length(args) > 0 && args[0] == "reload") {
+        if (Arrays.length(args) < 2) {
+            return "Uso: mods reload <mod-id>"
+        }
+        return reloadMod(args[1])
+    }
+    let report = Class.create(ModReport, loadedMods, failedMods)
+    return report.render()
+}
+
+async function reloadMod(id) {
+    try {
+        let result = await Mods.reload(id)
+        let lines = ["Recarga solicitada: " + id, "Mods recargados: " + Text.stringify(Arrays.length(result.loaded)), "Mods con error: " + Text.stringify(Arrays.length(result.failed))]
+        for (let i = 0; i < Arrays.length(result.failed); i = i + 1) {
+            lines = Arrays.concat(lines, ["[ERROR] " + result.failed[i].id + ": " + result.failed[i].error])
+        }
+        return Arrays.join(lines, "\n")
+    } catch (error) {
+        return "No se pudo recargar el mod: " + error.message
+    }
+}
+
+Events.on("mods:ready", receiveReport)
+Commands.register("mods", listMods, "Lista los mods o recarga con mods reload <mod-id>")

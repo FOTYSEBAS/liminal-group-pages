@@ -1,0 +1,14 @@
+{
+  "id": "foty.mods",
+  "name": "Gestor de mods",
+  "version": "1.1.0",
+  "lim3x": "^0.1",
+  "api": "^1.0",
+  "entry": "main.lim3x",
+  "dependencies": [],
+  "optionalDependencies": [
+    "lim4.core.materials",
+    "foty.world",
+    "foty.utils"
+  ]
+}
