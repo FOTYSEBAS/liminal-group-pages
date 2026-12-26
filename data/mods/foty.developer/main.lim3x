@@ -1,0 +1,111 @@
+namespace "Foty.Developer"
+
+let enabled = false
+
+function setEnabled(value) {
+    enabled = value
+    Events.emit("developer:state", { enabled: enabled })
+}
+
+function cheat(args) {
+    if (Arrays.length(args) > 0 && args[0] == "exit") {
+        setEnabled(false)
+        return "Modo desarrollador desactivado."
+    }
+    if (enabled) { return "El modo desarrollador ya está activado." }
+    setEnabled(true)
+    return "Modo desarrollador activado."
+}
+
+function grant(id, amount) {
+    if (!enabled) { return "Activa el modo desarrollador con cheat." }
+    if (id == "" || amount < 1 || amount > 1000 || amount != Math.floor(amount)) {
+        return "Cantidad no válida. Usa un entero entre 1 y 1000."
+    }
+    let material = Materials.get(id)
+    if (material == null) { return "Material no encontrado: " + id }
+    Inventory.add(id, amount)
+    return "Añadido: " + material.name + " x" + Text.stringify(amount)
+}
+
+function give(args) {
+    if (!enabled) { return "Activa el modo desarrollador con cheat." }
+    if (Arrays.length(args) != 2) { return "Uso: give <material> <cantidad>" }
+    return grant(args[0], Number(args[1]))
+}
+
+function setLevelZero() {
+    if (!enabled) { return "Activa el modo desarrollador con cheat." }
+    Game.setLevel(0)
+    Events.emit("world:reset", {})
+    return "Nivel establecido: 0. Mundo regenerado."
+}
+
+function setLevel(args) {
+    if (!enabled) { return "Activa el modo desarrollador con cheat." }
+    if (Arrays.length(args) != 1 || Number(args[0]) != 0) {
+        return "Solo está disponible el Nivel 0."
+    }
+    return setLevelZero()
+}
+
+function showStatus(payload) {
+    if (!enabled) { return }
+    let lines = [
+        "ESTADO DE PARTIDA",
+        "Nivel: " + Text.stringify(Game.getLevel()),
+        "Exploraciones: " + Text.stringify(Game.getExplorationCount()),
+        "Objetos en inventario: " + Text.stringify(Inventory.count())
+    ]
+    Events.emit("terminal:output", { text: Arrays.join(lines, "\n") })
+}
+
+function grantFromPanel(payload) {
+    if (!enabled) { return }
+    let result = grant(payload.id, payload.amount)
+    Events.emit("terminal:output", { text: result })
+}
+
+function setLevelZeroFromPanel(payload) {
+    let result = setLevelZero()
+    Events.emit("terminal:output", { text: result })
+}
+
+function clearInventory(payload) {
+    if (!enabled) { return }
+    Inventory.clear()
+    Events.emit("terminal:output", { text: "Inventario vaciado." })
+}
+
+function resetWorld(payload) {
+    if (!enabled) { return }
+    Events.emit("world:reset", {})
+    Events.emit("terminal:output", { text: "Mundo regenerado." })
+}
+
+function grantWater1(payload) { grantFromPanel({ id: "almond_water", amount: 1 }) }
+function grantWater10(payload) { grantFromPanel({ id: "almond_water", amount: 10 }) }
+function grantWater50(payload) { grantFromPanel({ id: "almond_water", amount: 50 }) }
+function grantWood1(payload) { grantFromPanel({ id: "wood", amount: 1 }) }
+function grantWood10(payload) { grantFromPanel({ id: "wood", amount: 10 }) }
+function grantWood50(payload) { grantFromPanel({ id: "wood", amount: 50 }) }
+function grantCarpet1(payload) { grantFromPanel({ id: "damp_carpet", amount: 1 }) }
+function grantTapestry1(payload) { grantFromPanel({ id: "yellow_tapestry", amount: 1 }) }
+
+Events.on("developer:give", grantFromPanel)
+Events.on("developer:give-water-1", grantWater1)
+Events.on("developer:give-water-10", grantWater10)
+Events.on("developer:give-water-50", grantWater50)
+Events.on("developer:give-wood-1", grantWood1)
+Events.on("developer:give-wood-10", grantWood10)
+Events.on("developer:give-wood-50", grantWood50)
+Events.on("developer:give-carpet-1", grantCarpet1)
+Events.on("developer:give-tapestry-1", grantTapestry1)
+Events.on("developer:status", showStatus)
+Events.on("developer:set-level-0", setLevelZeroFromPanel)
+Events.on("developer:clear-inventory", clearInventory)
+Events.on("developer:reset-world", resetWorld)
+
+Commands.register("cheat", cheat, "Activa o desactiva el modo desarrollador")
+Commands.register("give", give, "Añade materiales desde el modo desarrollador")
+Commands.register("devlevel", setLevel, "Establece el Nivel 0 desde el modo desarrollador")

@@ -1,0 +1,10 @@
+{
+  "mods": [
+    "core/materials/mod.json",
+    "foty.world/mod.json",
+    "foty.mods/mod.json",
+    "foty.utils/mod.json",
+    "foty.interface/mod.json",
+    "foty.developer/mod.json"
+  ]
+}

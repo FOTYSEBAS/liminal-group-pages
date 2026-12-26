@@ -1,0 +1,56 @@
+namespace "Foty.Mods"
+
+let loadedMods = []
+let failedMods = []
+
+function receiveReport(payload) {
+    loadedMods = payload.loaded
+    failedMods = payload.failed
+}
+
+function renderReport() {
+    let lines = [
+        "Mods cargados: " + Text.stringify(Arrays.length(loadedMods)),
+        "Mods fallidos: " + Text.stringify(Arrays.length(failedMods))
+    ]
+    for (let i = 0; i < Arrays.length(loadedMods); i = i + 1) {
+        let mod = loadedMods[i]
+        lines = Arrays.concat(lines, ["[OK] " + mod.id + " v" + mod.version])
+    }
+    for (let i = 0; i < Arrays.length(failedMods); i = i + 1) {
+        let mod = failedMods[i]
+        lines = Arrays.concat(lines, ["[ERROR] " + mod.id + ": " + mod.error])
+    }
+    return Arrays.join(lines, "\n")
+}
+
+async function reloadMod(id) {
+    try {
+        let result = await Mods.reload(id)
+        let lines = [
+            "Recarga: " + id,
+            "Mods cargados: " + Text.stringify(Arrays.length(result.loaded)),
+            "Mods fallidos: " + Text.stringify(Arrays.length(result.failed))
+        ]
+        for (let i = 0; i < Arrays.length(result.failed); i = i + 1) {
+            let mod = result.failed[i]
+            lines = Arrays.concat(lines, ["[ERROR] " + mod.id + ": " + mod.error])
+        }
+        return Arrays.join(lines, "\n")
+    } catch (error) {
+        return "No se pudo recargar el mod: " + error.message
+    }
+}
+
+function listMods(args) {
+    if (Arrays.length(args) == 2 && args[0] == "reload") {
+        return reloadMod(args[1])
+    }
+    if (Arrays.length(args) > 0) {
+        return "Uso: mods o mods reload <mod-id>"
+    }
+    return renderReport()
+}
+
+Events.on("mods:ready", receiveReport)
+Commands.register("mods", listMods, "Muestra el estado de los mods")

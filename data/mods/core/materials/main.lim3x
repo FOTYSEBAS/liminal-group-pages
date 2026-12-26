@@ -1,0 +1,60 @@
+namespace "LIM4.Core.Materials"
+
+export material "almond_water" {
+    name: "Agua de almendras"
+    function generate(context) {
+        let table = Events.emit("loot:water-table", { weights: [[0, 76], [1, 20], [2, 4]], multiplier: 1, normalRoom: context.normalRoom })
+        let adjusted = []
+        let weights = table.weights
+        let multiplier = Math.max(1, table.multiplier)
+        for (let i = 0; i < Arrays.length(weights); i = i + 1) {
+            let amount = weights[i][0]
+            let weight = weights[i][1] * Math.pow(multiplier, amount)
+            adjusted = Arrays.concat(adjusted, [[amount, weight]])
+        }
+        return Random.weighted(adjusted)
+    }
+}
+
+export material "wood" {
+    name: "Madera"
+    function generate() {
+        return Random.weighted([[0, 50.8], [1, 40], [2, 9], [3, 0.2]])
+    }
+}
+
+export material "damp_carpet" {
+    name: "Alfombra húmeda"
+    function generate() {
+        return Random.weighted([[1, 48], [2, 12], [3, 40]])
+    }
+}
+
+export material "yellow_tapestry" {
+    name: "Tapiz amarillo"
+    function generate() {
+        return Random.weighted([[0, 8], [1, 30], [2, 50], [3, 12]])
+    }
+}
+
+function generateMaterials(payload) {
+    let ids = Materials.getIds()
+    let found = []
+    for (let i = 0; i < Arrays.length(ids); i = i + 1) {
+        let id = ids[i]
+        let allowed = id != "yellow_tapestry" || payload.normalRoom == true
+        if (allowed) {
+            let definition = Materials.get(id)
+            if (definition != null && definition.generate != null) {
+                let amount = definition.generate.call([payload])
+                if (amount > 0) {
+                    Inventory.add(id, amount)
+                    found = Arrays.concat(found, ["+" + Text.stringify(amount) + " " + definition.name])
+                }
+            }
+        }
+    }
+    payload.generated = found
+}
+
+Events.on("player:explored", generateMaterials)

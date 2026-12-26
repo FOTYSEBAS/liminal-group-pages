@@ -1,0 +1,10 @@
+// LIM4 data entry point
+// LIM3x 0.1
+
+namespace "LIM4.Data"
+
+import "materials.lim3x"
+
+export function initialize() {
+    return true
+}
